@@ -1,3 +1,4 @@
+
 const mqtt = require("mqtt");
 
 // Public broker
@@ -12,23 +13,30 @@ const client = mqtt.connect(BROKER_URL, {
 });
 
 client.on("connect", () => {
-  console.log("✅ Ultrasonic Sensor connected to MQTT broker:", BROKER_URL);
+  console.log(
+    "✅ Infrared Break Beam Sensor connected to MQTT broker:",
+    BROKER_URL
+  );
 
   setInterval(() => {
-    // Simulasi baca jarak HC-SR04 (misal: 2 cm - 100 cm)
-    const distanceCm = Math.floor(Math.random() * 98) + 2; 
+    // Simulasi kondisi infrared break beam
+    // true  = sinar infrared terhalang paket
+    // false = sinar infrared tidak terhalang
+    const beamBroken = Math.random() < 0.3;
 
-    // Status paket terdeteksi jika jarak kurang dari 15 cm
-    const isPackageDetected = distanceCm < 15;
+    // Paket terdeteksi jika sinar infrared terputus
+    const isPackageDetected = beamBroken;
 
     const payload = {
-      deviceId: "ultrasonic-001",
-      distance_cm: distanceCm,
+      deviceId: "infrared-breakbeam-001",
+      sensorType: "infrared_break_beam",
+      beamBroken: beamBroken,
       packageDetected: isPackageDetected,
       timestamp: new Date().toISOString(),
     };
 
     client.publish(TOPIC, JSON.stringify(payload));
+
     console.log("📤 Sent payload:", payload);
   }, 2000);
 });
