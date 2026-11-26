@@ -12,5 +12,8 @@
   "type": "commonjs",
   "dependencies": {
     "mqtt": "^5.16.1"
+  },
+  "devDependencies": {
+    "@nomicfoundation/hardhat-toolbox": "^6.1.2"
   }
 }
