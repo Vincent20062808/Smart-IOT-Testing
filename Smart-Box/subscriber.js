@@ -1,84 +1,109 @@
 
 const mqtt = require("mqtt");
-const crypto = require("crypto");
+const hre = require("hardhat");
 
 const BROKER_URL = "mqtt://broker.hivemq.com";
 const TOPIC = "Smart-box/Smart-box/package/data";
 
-const client = mqtt.connect(BROKER_URL, {
-  connectTimeout: 10000,
-  reconnectPeriod: 2000,
-});
+const fs = require("fs");
+const path = require("path");
 
-client.on("connect", () => {
-  console.log("✅ Smart Box connected to MQTT broker:", BROKER_URL);
+const config = JSON.parse(
+  fs.readFileSync(
+    path.join(__dirname, "config", "contractInfo.json"),
+    "utf8"
+  )
+);
 
-  client.subscribe(TOPIC, (err) => {
-    if (err) {
-      console.error("❌ Subscribe error:", err.message);
-    } else {
-      console.log("👂 Smart Box listening on topic:", TOPIC);
+const CONTRACT_ADDRESS = config.address;
+
+async function main() {
+  // Hubungkan ke smart contract
+  const energyData = await hre.ethers.getContractAt(
+    "EnergyData",
+    CONTRACT_ADDRESS
+  );
+
+  console.log("✅ Connected to EnergyData");
+
+  // Hubungkan ke MQTT
+  const client = mqtt.connect(BROKER_URL, {
+    connectTimeout: 10000,
+    reconnectPeriod: 2000,
+  });
+
+  let lastStatus = null;
+  let isSaving = false;
+
+  client.on("connect", () => {
+    console.log("✅ Connected to HiveMQ");
+
+    client.subscribe(TOPIC, (err) => {
+      if (err) {
+        console.error("❌ Subscribe error:", err.message);
+      } else {
+        console.log("👂 Listening:", TOPIC);
+      }
+    });
+  });
+
+  client.on("message", async (topic, message) => {
+    try {
+      const data = JSON.parse(message.toString());
+
+      // Pastikan data berasal dari sensor yang valid
+      if (typeof data.packageDetected !== "boolean") {
+        console.log("⚠️ Invalid sensor data");
+        return;
+      }
+
+      const boxId = data.deviceId || "Smart-Box-01";
+
+      const packageStatus = data.packageDetected
+        ? "PACKAGE_DETECTED"
+        : "NO_PACKAGE";
+
+      console.log("\n📦 Sensor data received");
+      console.log("Box ID:", boxId);
+      console.log("Status:", packageStatus);
+
+      // Simpan hanya jika status berubah
+      if (packageStatus === lastStatus || isSaving) {
+        console.log("ℹ️ Status unchanged, skipping transaction");
+        return;
+      }
+
+      isSaving = true;
+
+      try {
+        // Kirim data sensor ke blockchain
+        const tx = await energyData.storeData(
+          boxId,
+          packageStatus
+        );
+
+        console.log("⛓️ Transaction sent:", tx.hash);
+
+        // Tunggu sampai transaksi masuk ke blockchain
+        await tx.wait();
+
+        lastStatus = packageStatus;
+
+        console.log("✅ Data saved to blockchain!");
+      } finally {
+        isSaving = false;
+      }
+    } catch (err) {
+      console.error("❌ Error:", err.message);
     }
   });
-});
 
-client.on("message", (topic, message) => {
-  try {
-    const raw = message.toString();
-    const data = JSON.parse(raw);
+  client.on("error", (err) => {
+    console.error("❌ MQTT error:", err.message);
+  });
+}
 
-    // Data sensor infrared break beam
-    const packageDetected = data.packageDetected;
-
-    // Generate SHA256 hash
-    const hash = crypto
-      .createHash("sha256")
-      .update(JSON.stringify(data))
-      .digest("hex");
-
-    // Prepare Smart Box data for blockchain
-    const blockchainReadyPayload = {
-      deviceId: data.deviceId || "Smart-Box-01",
-      packageDetected: packageDetected,
-      sensorType: "Infrared Break Beam",
-      dataHash: hash,
-      receivedAt: new Date().toISOString(),
-    };
-
-    console.log("\n📥 Smart Box Package Data:");
-    console.log("Device ID:", blockchainReadyPayload.deviceId);
-    console.log("Sensor:", blockchainReadyPayload.sensorType);
-
-    if (typeof packageDetected === "boolean") {
-      console.log(
-        "Status Paket:",
-        packageDetected ? "PAKET TERDETEKSI" : "TIDAK ADA PAKET"
-      );
-    } else {
-      console.log("⚠️ Status paket tidak valid atau tidak ditemukan.");
-    }
-
-    console.log("Waktu diterima:", blockchainReadyPayload.receivedAt);
-    console.log("\n🔐 SHA256 Hash:");
-    console.log(hash);
-
-    console.log("\n📦 Blockchain-ready payload:");
-    console.log(JSON.stringify(blockchainReadyPayload, null, 2));
-
-  } catch (err) {
-    console.error("❌ Error processing Smart Box data:", err.message);
-    console.error("Raw message:", message.toString());
-  }
-});
-
-client.on("reconnect", () => {
-  console.log("🔄 Reconnecting to MQTT broker...");
-});
-
-client.on("error", (err) => {
-  console.error("❌ MQTT error:", err.message);
-});
-
-client.on("close", () => {
-  console.log("🔌 MQTT connection closed");
+main().catch((err) => {
+  console.error("❌ Startup error:", err);
+  process.exitCode = 1;
 });
